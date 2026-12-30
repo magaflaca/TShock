@@ -270,14 +270,7 @@ namespace TShockAPI
 			PlaceStyleCorrectors.Add(TileID.Grass, // it's TileID.ImmatureHerbs actually...
 				(player, requestedPlaceStyle, actualItemPlaceStyle) =>
 				{
-					if (player.selectedItem is (ItemID.AcornAxe or ItemID.StaffofRegrowth) &&
-					    actualItemPlaceStyle is <= 6 and >= 0)
-					{
-						return actualItemPlaceStyle;
-					}
-
-					return requestedPlaceStyle;
-
+					return requestedPlaceStyle <= 6 ? requestedPlaceStyle : actualItemPlaceStyle;
 				});
 
 			#region PlayerAddBuff Whitelist
@@ -720,6 +713,14 @@ namespace TShockAPI
 
 				if (action == EditAction.PlaceTile || action == EditAction.ReplaceTile)
 				{
+					if (tile.active() && WorldGen.IsLockedDoor(tile))
+					{
+						TShock.Log.ConsoleDebug(GetString("Bouncer / OnTileEdit rejected from (locked door) {0} {1} {2}", args.Player.Name, action, editData));
+						args.Player.SendTileSquareCentered(tileX, tileY, 4);
+						args.Handled = true;
+						return;
+					}
+
 					if (TShock.TileBans.TileIsBanned(editData, args.Player))
 					{
 						TShock.Log.ConsoleDebug(GetString("Bouncer / OnTileEdit rejected from (tb) {0} {1} {2}", args.Player.Name, action, editData));
@@ -858,8 +859,13 @@ namespace TShockAPI
 						args.Handled = true;
 						return;
 					}
+					// The Digging Molecart and Acorn Slingshot place tiles regardless of the selected item.
+					bool ignoresSelectedItem =
+						(args.Player.TPlayer.mount.Type == MountID.DiggingMoleMinecart && editData == TileID.MinecartTrack) ||
+						(editData == TileID.Saplings && args.Player.RecentlyCreatedProjectiles.Any(x => x.Type == ProjectileID.AcornSlingshotAcorn));
+
 					// Handle placement action for Regrowth tools to ensure they only replant herbs on valid containers.
-					if (selectedItem.type is ItemID.AcornAxe or ItemID.StaffofRegrowth)
+					if (!ignoresSelectedItem && selectedItem.type is (ItemID.AcornAxe or ItemID.StaffofRegrowth))
 					{
 						if ((int)editData is not (TileID.Grass or TileID.HallowedGrass or TileID.CorruptGrass
 						    or TileID.CrimsonGrass or TileID.JungleGrass or TileID.MushroomGrass
@@ -873,6 +879,7 @@ namespace TShockAPI
 									args.Player.Name, editData, selectedItem.Name));
 								args.Player.SendTileSquareCentered(tileX, tileY, 4);
 								args.Handled = true;
+								return;
 							}
 
 							var containerTile = Main.tile[tileX, tileY + 1];
@@ -884,31 +891,28 @@ namespace TShockAPI
 									args.Player.Name, containerTile.type, selectedItem.Name));
 								args.Player.SendTileSquareCentered(tileX, tileY, 4);
 								args.Handled = true;
+								return;
 							}
 						}
 					}
 					// Handle placement action if the player is using an Ice Rod but not placing the iceblock.
-					if (selectedItem.type == ItemID.IceRod && editData != TileID.MagicalIceBlock)
+					if (!ignoresSelectedItem && selectedItem.type == ItemID.IceRod && editData != TileID.MagicalIceBlock)
 					{
 						TShock.Log.ConsoleDebug(GetString("Bouncer / OnTileEdit rejected from using ice rod but not placing ice block {0} {1} {2}", args.Player.Name, action, editData));
 						args.Player.SendTileSquareCentered(tileX, tileY, 4);
 						args.Handled = true;
+						return;
 					}
 					// If they aren't selecting the item which creates the tile, they're hacking.
 					if ((action == EditAction.PlaceTile || action == EditAction.ReplaceTile) && editData != selectedItem.createTile)
 					{
 						// These would get caught up in the below check because Terraria does not set their createTile field.
-						if (selectedItem.type != ItemID.IceRod &&
-						    selectedItem.type != ItemID.DirtBomb &&
-						    selectedItem.type != ItemID.StickyBomb &&
-						    selectedItem.type != ItemID.MudBallPlayer &&
+						if (!ignoresSelectedItem &&
+						    selectedItem.type != ItemID.IceRod &&
 						    selectedItem.type != ItemID.AcornAxe &&
 						    selectedItem.type != ItemID.StaffofRegrowth &&
-						    !(args.Player.RecentlyCreatedProjectiles.Any(x =>
-							      x.Type == ProjectileID.AcornSlingshotAcorn) &&
-						      editData == TileID.Saplings) &&
-						    !(args.Player.TPlayer.mount.Type == MountID.DiggingMoleMinecart &&
-						      editData == TileID.MinecartTrack)
+						    !(selectedItem.type is (ItemID.DirtBomb or ItemID.DirtStickyBomb) && editData == TileID.Dirt) &&
+						    !(selectedItem.type == ItemID.MudBallPlayer && editData == TileID.Mud)
 						   )
 						{
 							TShock.Log.ConsoleDebug(GetString(
